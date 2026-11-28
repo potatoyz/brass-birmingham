@@ -116,7 +116,7 @@ button.mini{min-height:0;padding:2px 8px;font-size:14px;line-height:1.4}
 .ticker .le:nth-child(2){opacity:.65}
 .le .ob{width:20px;height:20px;font-size:12px;margin-right:2px}
 .le .ob sub{display:none}
-.log{position:absolute;right:10px;top:60px;bottom:calc(var(--dockh,230px) + 8px);width:min(360px,calc(100% - 20px));z-index:8;background:#18120cf5;border:1px solid var(--brass);border-radius:12px;padding:8px 10px;font-size:14px;overflow:auto;display:none;box-shadow:0 10px 30px #000c}
+.log{position:absolute;right:10px;top:60px;bottom:calc(var(--dockh,230px) + 8px);width:min(360px,calc(100% - 20px));z-index:8;background:#18120cf5;border:1px solid var(--brass);border-radius:12px;padding:8px 10px;font-size:14px;overflow-x:hidden;overflow-y:auto;display:none;box-shadow:0 10px 30px #000c}
 body.show-log .log{display:block}
 .log-h{display:flex;justify-content:space-between;align-items:center;font-weight:700;color:var(--brass2);margin-bottom:4px;position:sticky;top:-8px;background:#18120c;padding:2px 0}
 .log .le{padding:3px 0;border-bottom:1px dashed #ffffff14;display:flex;gap:4px;align-items:flex-start}.le.era,.le.system{color:var(--gold2)}
@@ -309,8 +309,8 @@ body.show-log .log{display:block}
 .nr2{display:flex;gap:10px;margin:3px 0 0 26px;font-variant-numeric:tabular-nums;color:#eadfca}
 .nr2 span{display:inline-flex;align-items:center;gap:2px}.nr2 .neg{color:var(--red)}
 .mv{font-size:14px;font-weight:700}.mv.up{color:var(--ok)}.mv.dn{color:var(--red)}
-.logbox{flex:1;min-height:150px;display:flex;flex-direction:column;overflow:hidden}
-.logbox .lscroll{overflow:auto;flex:1;padding-right:2px}
+.logbox{flex:1;min-width:0;min-height:150px;display:flex;flex-direction:column;overflow:hidden}
+.logbox .lscroll{overflow-x:hidden;overflow-y:auto;flex:1;min-width:0;padding-right:2px}
 .logbox .le{padding:3px 0;border-bottom:1px dashed #ffffff14;display:flex;gap:4px;align-items:flex-start;font-size:14px}
 .le time{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums;flex:none;margin-right:2px}
 .ticker .le time{display:none}
@@ -354,6 +354,12 @@ body.near-side .mk-mini{font-size:16px;justify-content:space-evenly}
 .le.income{color:var(--gold2)}
 .ticker .le .ld{display:none}
 .ticker .le .lb,.ticker .le .lm{display:flex;min-width:0;overflow:hidden}
+/* log panels: vertical scroll only; long lines wrap instead of x-scroll */
+.log,.logbox .lscroll{overflow-x:hidden;overflow-y:auto;min-width:0}
+.log .le,.logbox .le{max-width:100%;min-width:0}
+.log .le .lb,.logbox .le .lb,.log .le .lm,.logbox .le .lm,.log .le .lm>span,.logbox .le .lm>span{
+  max-width:100%;min-width:0;overflow-wrap:anywhere;word-break:break-word}
+.log .le .ld .dx,.logbox .le .ld .dx{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
 
 /* draggable info panels */
 .drag-handle{position:absolute;top:4px;left:4px;z-index:8;width:22px;height:22px;padding:3px 5px;border:0;border-radius:6px;background:#0006;color:var(--muted);cursor:grab;display:flex;flex-direction:column;justify-content:center;gap:3px;pointer-events:auto}
