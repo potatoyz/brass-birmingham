@@ -157,6 +157,7 @@ class App {
             this.net.lastRoom = null; location.href = location.pathname;
         };
         $('#btn-reclaim').onclick = () => this.net.send({ t: 'reclaim' });
+        $('#btn-undo').onclick = () => this.onUndoClick();
         $('#btn-panels').onclick = () => document.body.classList.toggle('show-side');
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape' && this.annot.mode && $('#modal').hidden) { this.annot.setMode(this.annot.mode); return; }
@@ -353,7 +354,12 @@ class App {
         const hb = $('#hud').getBoundingClientRect();
         document.body.style.setProperty('--annot-top', Math.round(hb.bottom + 10) + 'px');
         const wide = window.innerWidth >= 900;
-        const top = wide ? $('#opps').getBoundingClientRect().bottom : Math.max($('#hud').getBoundingClientRect().bottom, $('#toolbar').getBoundingClientRect().bottom);
+        const ub = $('#undo-banner');
+        let top = wide ? $('#opps').getBoundingClientRect().bottom : Math.max($('#hud').getBoundingClientRect().bottom, $('#toolbar').getBoundingClientRect().bottom);
+        if (ub && !ub.hidden) {
+            const br = ub.getBoundingClientRect();
+            if (br.height) top = Math.max(top, br.bottom);
+        }
         const dock = $('#dock').getBoundingClientRect();
         document.body.style.setProperty('--dockh', Math.round(window.innerHeight - dock.top) + 'px');
         // Off-turn preview is position:fixed and out of #dock, so sit it just
@@ -374,7 +380,7 @@ class App {
     myTurn() {
         const m = this.msg, s = this.state;
         return !!(m && s && m.room.status === 'playing' && this.me >= 0 && s.currentPlayerId === this.me &&
-            !s.players[this.me].isAI && !m.pendingBonus && this.net.connected && !this.busy && !this.queue.length);
+            !s.players[this.me].isAI && !m.pendingBonus && !(m.undo && m.undo.request) && this.net.connected && !this.busy && !this.queue.length);
     }
 
     // All the derived "what can I do" data for the current situation.
@@ -396,6 +402,7 @@ class App {
         if (!this.state) return;
         this.renderTop(); this.renderHud(); this.renderPlayers(); this.renderMarkets(); this.renderMat();
         this.renderHand(); this.renderActions(); this.renderPanel(); this.renderLog(); this.renderInfo();
+        this.renderUndo();
         if (this.modalKind === 'board' && !$('#modal').hidden) this.openBoardModal(this.boardPid);
         this.updateHighlights();
         if (this.board) this.layoutInsets();
@@ -410,6 +417,82 @@ class App {
         $('#room-code').textContent = this.msg.room.code;
         const mine = this.my;
         $('#btn-reclaim').hidden = !(mine && mine.isAI && this.msg.room.status === 'playing');
+    }
+
+    onUndoClick() {
+        const u = this.msg && this.msg.undo;
+        if (!u || !u.canRequest) {
+            toast((u && u.reason) || '现在不能请求悔棋', 'warn');
+            return;
+        }
+        this.net.send({ t: 'undoRequest' });
+    }
+
+    undoSecondsLeft() {
+        const req = this.msg && this.msg.undo && this.msg.undo.request;
+        if (!req) return 0;
+        if (!this.undoDeadline || this.undoDeadline.id !== req.id) {
+            this.undoDeadline = { id: req.id, end: Date.now() + (req.remainingMs != null ? req.remainingMs : Math.max(0, req.expiresAt - Date.now())) };
+        }
+        return Math.max(0, Math.ceil((this.undoDeadline.end - Date.now()) / 1000));
+    }
+
+    stopUndoClock() {
+        if (this.undoClock) { clearInterval(this.undoClock); this.undoClock = null; }
+    }
+
+    startUndoClock() {
+        if (this.undoClock) return;
+        this.undoClock = setInterval(() => {
+            const req = this.msg && this.msg.undo && this.msg.undo.request;
+            const cd = document.querySelector('#undo-banner .ub-cd');
+            if (!req || !cd) { this.stopUndoClock(); return; }
+            cd.textContent = `${this.undoSecondsLeft()} 秒`;
+        }, 250);
+    }
+
+    renderUndo() {
+        const btn = $('#btn-undo');
+        const el = $('#undo-banner');
+        const m = this.msg;
+        const playing = !!(m && m.room && m.room.status === 'playing');
+        btn.hidden = !playing;
+        const u = m && m.undo;
+        const canReq = !!(u && u.canRequest);
+        btn.setAttribute('aria-disabled', canReq ? 'false' : 'true');
+        btn.classList.toggle('off', !canReq);
+        btn.classList.toggle('on', !!(u && u.request));
+        btn.title = canReq ? '请求悔棋：需所有真人玩家同意' : ((u && u.reason) || '现在不能请求悔棋');
+        const req = u && u.request;
+        if (!playing || !req) {
+            el.hidden = true;
+            el.innerHTML = '';
+            this.stopUndoClock();
+            this.undoDeadline = null;
+            return;
+        }
+        const sec = this.undoSecondsLeft();
+        const pending = (req.pending || []).map(p => esc(p.name)).join('、') || '无人';
+        const agreed = (req.agreed || []).map(p => esc(p.name)).join('、') || '无人';
+        let actions = '';
+        if (req.youCanVote) {
+            actions = `<div class="ub-actions"><button class="ub-ok" data-uv="1">同意</button><button class="ub-no" data-uv="0">拒绝</button></div>`;
+        } else if (this.me >= 0) {
+            actions = `<div class="ub-wait">你已同意，等待 ${pending} 表决…</div>`;
+        } else {
+            actions = `<div class="ub-wait">观战中，不参与表决</div>`;
+        }
+        el.hidden = false;
+        el.innerHTML = `<div class="ub-title"><span>悔棋请求</span><span class="ub-cd">${sec} 秒</span></div>
+            <div class="ub-body"><b>${esc(req.by.name)}</b> 请求撤回上一手。需所有真人玩家同意。<br>已同意：${agreed}<br>还差：${pending}</div>${actions}`;
+        el.querySelectorAll('[data-uv]').forEach(b => {
+            b.onclick = () => this.net.send({ t: 'undoVote', accept: b.dataset.uv === '1', id: req.id });
+        });
+        this.startUndoClock();
+        // Place the banner just under the HUD / toolbar so it stays readable
+        // and does not cover the top chrome.
+        const top = Math.max($('#hud').getBoundingClientRect().bottom, $('#toolbar').getBoundingClientRect().bottom) + 8;
+        el.style.top = `${Math.round(top)}px`;
     }
 
     // My own status: big money, income, VP, actions left.
@@ -599,9 +682,10 @@ class App {
     renderActions() {
         const box = $('#actions');
         const turn = this.myTurn();
+        const undoHold = this.msg && this.msg.undo && this.msg.undo.request ? '正在等待悔棋表决' : '';
         this.actReasons = {};
         box.innerHTML = ACT.map(([a, label]) => {
-            let reason = turn ? this.whyNot(a) : '还没轮到你';
+            let reason = undoHold || (turn ? this.whyNot(a) : '还没轮到你');
             if (!reason && a === 'build' && this.ix.card != null && !this.targetsWithCard(this.ix.card).length) reason = '这张牌没有可建造的位置（可换一张牌，或用它做别的动作）';
             this.actReasons[a] = reason;
             const on = this.ix.mode === a;

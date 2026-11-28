@@ -13,6 +13,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PORT = parseInt(process.env.PORT || '28789', 10);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const AI_DELAY_MS = parseInt(process.env.AI_DELAY_MS || '1100', 10);
+const UNDO_TIMEOUT_MS = Math.max(200, parseInt(process.env.UNDO_TIMEOUT_MS || '60000', 10));
 // Room auto-close: a room with no live human connection (seated player or
 // spectator) for ROOM_IDLE_TTL_S seconds is closed and deleted (memory +
 // rooms.json). AI seats never keep a room alive. Checked every ROOM_SWEEP_MS.
@@ -122,6 +123,8 @@ function newRoom(hostToken, hostName, numSeats) {
         members: {},                // token -> { name }
         game: null,                 // GameState instance (runtime)
         version: 0, log: [], pendingBonus: null, event: null, eventSeq: 0,
+        history: [],                // snapshots taken before each successful human action
+        undoRequest: null, undoSeq: 0,
         emptySince: null,           // ms timestamp when the last human connection left (null = someone online)
     };
     room.members[hostToken] = { name: hostName };
@@ -212,6 +215,7 @@ function sendRoom(ws, room) {
             ? { count: room.pendingBonus.count, types: E.developableTypes(room.game, seat) }
             : (room.pendingBonus ? { waiting: room.pendingBonus.playerId } : null),
         event: room.event,
+        undo: publicUndo(room, seat),
     });
 }
 
@@ -224,6 +228,224 @@ function touch(room, changedGame) {
     if (changedGame) room.version++;
     scheduleSave();
 }
+
+// ---------------------------------------------------------------------------
+// Undo (regret) consensus
+// ---------------------------------------------------------------------------
+// history[] holds a snapshot of (game, log, pendingBonus, event, eventSeq,
+// status) taken immediately before each successful human action, plus a label
+// for that action. One regret restores the latest snapshot, which also drops
+// any AI moves that followed the human action, so the table never lands in
+// the middle of an AI turn.
+const HISTORY_CAP = 200;
+const undoTimers = new Map();
+
+function cloneJson(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
+
+function playerName(room, pid) {
+    if (pid == null) return '玩家';
+    if (room.game && room.game.players[pid]) return room.game.players[pid].name;
+    const s = room.seats[pid];
+    return (s && s.name) || '玩家';
+}
+
+function humanSeats(room) {
+    const out = [];
+    for (let i = 0; i < room.numSeats; i++) {
+        const s = room.seats[i];
+        if (s && s.token) out.push({ seat: i, token: s.token, name: playerName(room, i) });
+    }
+    return out;
+}
+
+function captureState(room, playerId) {
+    return {
+        game: JSON.parse(E.serialize(room.game)),
+        log: cloneJson(room.log),
+        pendingBonus: cloneJson(room.pendingBonus),
+        event: cloneJson(room.event),
+        eventSeq: room.eventSeq,
+        status: room.status,
+        playerId,
+        summary: null,
+    };
+}
+
+function clearUndoTimer(room) {
+    const t = undoTimers.get(room.code);
+    if (t) { clearTimeout(t); undoTimers.delete(room.code); }
+}
+
+function clearUndoRequest(room) {
+    clearUndoTimer(room);
+    room.undoRequest = null;
+}
+
+function cancelAI(room) {
+    const t = aiTimers.get(room.code);
+    if (t) { clearTimeout(t); aiTimers.delete(room.code); }
+}
+
+function playingOk(room) {
+    return room.status === 'playing' && room.game && !room.game.gameOver;
+}
+
+function canUndoNow(room) {
+    return !!(playingOk(room) && room.history && room.history.length);
+}
+
+function requestBlockReason(room, seat) {
+    if (room.status === 'lobby' || !room.game) return '对局尚未开始';
+    if (room.status === 'ended' || (room.game && room.game.gameOver)) return '对局已结束';
+    if (seat < 0) return '观战者不能请求悔棋';
+    if (room.undoRequest) return '已有进行中的悔棋请求';
+    if (!room.history || !room.history.length) return '没有可撤回的动作';
+    return null;
+}
+
+function publicUndo(room, seat) {
+    const reason = requestBlockReason(room, seat);
+    const humans = humanSeats(room);
+    const req = room.undoRequest;
+    let request = null;
+    if (req && playingOk(room)) {
+        const agreedSet = new Set(req.agreed);
+        const agreed = humans.filter(h => agreedSet.has(h.seat)).map(h => ({ seat: h.seat, name: h.name }));
+        const pending = humans.filter(h => !agreedSet.has(h.seat)).map(h => ({ seat: h.seat, name: h.name }));
+        const remainingMs = Math.max(0, req.expiresAt - Date.now());
+        request = {
+            id: req.id,
+            by: { seat: req.bySeat, name: playerName(room, req.bySeat) },
+            agreed,
+            pending,
+            expiresAt: req.expiresAt,
+            remainingMs,
+            youVoted: seat >= 0 && agreedSet.has(seat),
+            youCanVote: seat >= 0 && humans.some(h => h.seat === seat) && !agreedSet.has(seat),
+        };
+    }
+    return {
+        canUndo: canUndoNow(room),
+        canRequest: !reason,
+        reason,
+        depth: (room.history && room.history.length) || 0,
+        request,
+    };
+}
+
+function scheduleUndoTimeout(room) {
+    clearUndoTimer(room);
+    const req = room.undoRequest;
+    if (!req) return;
+    const ms = Math.max(0, req.expiresAt - Date.now());
+    undoTimers.set(room.code, setTimeout(() => {
+        undoTimers.delete(room.code);
+        if (!rooms.has(room.code) || room.undoRequest !== req) return;
+        expireUndo(room);
+    }, ms));
+}
+
+function expireUndo(room) {
+    if (!room.undoRequest) return;
+    addLog(room, room.undoRequest.bySeat, '悔棋请求超时，已取消', 'system');
+    clearUndoRequest(room);
+    touch(room, false);
+    broadcast(room);
+    scheduleAI(room);
+}
+
+function cancelUndo(room, bySeat, message) {
+    if (!room.undoRequest) return;
+    addLog(room, bySeat, message, 'system');
+    clearUndoRequest(room);
+    touch(room, false);
+    broadcast(room);
+    scheduleAI(room);
+}
+
+function allHumansAgreed(room) {
+    const req = room.undoRequest;
+    if (!req) return false;
+    const agreed = new Set(req.agreed);
+    return humanSeats(room).every(h => agreed.has(h.seat));
+}
+
+function executeUndo(room) {
+    if (!canUndoNow(room)) { clearUndoRequest(room); return false; }
+    const snap = room.history.pop();
+    const request = room.undoRequest;
+    cancelAI(room);
+    room.game = E.hydrate(snap.game);
+    room.log = cloneJson(snap.log) || [];
+    room.pendingBonus = cloneJson(snap.pendingBonus);
+    room.event = cloneJson(snap.event);
+    room.eventSeq = snap.eventSeq;
+    room.status = snap.status || 'playing';
+    // Re-add the vote trail so the restored log still records the consensus.
+    if (request) {
+        addLog(room, request.bySeat, `${playerName(room, request.bySeat)} 请求悔棋`, 'system');
+        for (const seat of request.agreed) {
+            if (seat !== request.bySeat) addLog(room, seat, `${playerName(room, seat)} 同意悔棋`, 'system');
+        }
+    }
+    const who = playerName(room, snap.playerId);
+    const what = snap.summary || '上一动作';
+    addLog(room, snap.playerId, `悔棋成功：撤回了 ${who} 的「${what}」及之后的行动`, 'system');
+    clearUndoRequest(room);
+    touch(room, true);
+    broadcast(room);
+    scheduleAI(room);
+    return true;
+}
+
+function beginUndoRequest(room, bySeat) {
+    const reason = requestBlockReason(room, bySeat);
+    if (reason) return { ok: false, message: reason };
+    const last = room.history[room.history.length - 1];
+    const req = {
+        id: ++room.undoSeq,
+        bySeat,
+        agreed: [bySeat],
+        expiresAt: Date.now() + UNDO_TIMEOUT_MS,
+        summary: last && last.summary,
+        playerId: last && last.playerId,
+    };
+    room.undoRequest = req;
+    cancelAI(room);
+    addLog(room, bySeat, `${playerName(room, bySeat)} 请求悔棋`, 'system');
+    if (allHumansAgreed(room)) {
+        executeUndo(room);
+        return { ok: true, done: true };
+    }
+    scheduleUndoTimeout(room);
+    touch(room, false);
+    broadcast(room);
+    return { ok: true, done: false };
+}
+
+function voteUndo(room, seat, accept, id) {
+    const req = room.undoRequest;
+    if (!req) return { ok: false, message: '当前没有悔棋请求' };
+    if (id != null && id !== req.id) return { ok: false, message: '该悔棋请求已结束' };
+    if (seat < 0) return { ok: false, message: '观战者不能表决' };
+    if (!humanSeats(room).some(h => h.seat === seat)) return { ok: false, message: '只有座位上的真人玩家可以表决' };
+    if (!accept) {
+        cancelUndo(room, seat, `${playerName(room, seat)} 拒绝悔棋，请求已取消`);
+        return { ok: true, rejected: true };
+    }
+    if (!req.agreed.includes(seat)) {
+        req.agreed.push(seat);
+        addLog(room, seat, `${playerName(room, seat)} 同意悔棋`, 'system');
+    }
+    if (allHumansAgreed(room)) {
+        executeUndo(room);
+        return { ok: true, done: true };
+    }
+    touch(room, false);
+    broadcast(room);
+    return { ok: true, done: false };
+}
+
 
 // ---------------------------------------------------------------------------
 // Game flow
@@ -241,6 +463,8 @@ function startGame(room) {
     room.log = [];
     room.pendingBonus = null;
     room.event = null;
+    room.history = [];
+    clearUndoRequest(room);
     addLog(room, null, `游戏开始：${n} 名玩家`, 'system');
     addLog(room, null, '运河时代', 'era');
     addLog(room, null, `轮到 ${room.game.currentPlayer.name}`, 'system');
@@ -271,8 +495,15 @@ function advance(room, prevPid) {
 }
 
 function doAction(room, pid, msg, isAI) {
+    const snap = (!isAI && room.game) ? captureState(room, pid) : null;
     const r = E.applyAction(room.game, pid, msg, isAI);
     if (!r.ok) return r;
+    if (snap) {
+        snap.summary = r.logText || r.message;
+        room.history = room.history || [];
+        room.history.push(snap);
+        if (room.history.length > HISTORY_CAP) room.history.shift();
+    }
     addLog(room, pid, r.logText || r.message, 'action', r.detail);
     if (r.pendingDevelopBonuses > 0 && E.developableTypes(room.game, pid).length > 0) {
         room.pendingBonus = { playerId: pid, count: r.pendingDevelopBonuses };
@@ -291,6 +522,7 @@ function finishBonus(room) {
 const aiTimers = new Map();
 function scheduleAI(room) {
     if (aiTimers.has(room.code)) return;
+    if (room.undoRequest) return;
     if (room.status !== 'playing' || !room.game || room.game.gameOver) return;
     const s = room.game;
     if (room.pendingBonus) {
@@ -298,7 +530,7 @@ function scheduleAI(room) {
     } else if (!s.currentPlayer.isAI) return;
     aiTimers.set(room.code, setTimeout(() => {
         aiTimers.delete(room.code);
-        if (!rooms.has(room.code) || room.status !== 'playing') return;
+        if (!rooms.has(room.code) || room.status !== 'playing' || room.undoRequest) return;
         try { aiStep(room); } catch (e) { console.error('AI error', room.code, e); }
         touch(room, true);
         broadcast(room);
@@ -504,6 +736,8 @@ function handle(ws, msg) {
         case 'restart': { // back to lobby after a finished game
             if (!isHost || room.status !== 'ended') return;
             room.status = 'lobby'; room.game = null; room.event = null; room.pendingBonus = null; room.log = [];
+            room.history = [];
+            clearUndoRequest(room);
             Annot.drop(room.code);
             touch(room, true); return broadcast(room);
         }
@@ -511,6 +745,7 @@ function handle(ws, msg) {
             if (room.status !== 'playing' || !room.game) return err(ws, '游戏未在进行');
             const s = room.game;
             if (mySeat < 0) return err(ws, '观战者不能操作');
+            if (room.undoRequest) return err(ws, '正在等待悔棋表决');
             if (room.pendingBonus) return err(ws, '等待奖励选择');
             if (s.currentPlayerId !== mySeat) return err(ws, '还没轮到你');
             if (s.players[mySeat].isAI) return err(ws, '你的座位正由 AI 控制');
@@ -525,6 +760,7 @@ function handle(ws, msg) {
             broadcast(room); return scheduleAI(room);
         }
         case 'bonus': {
+            if (room.undoRequest) return err(ws, '正在等待悔棋表决');
             const pb = room.pendingBonus;
             if (!pb || pb.playerId !== mySeat) return;
             if (msg.type === 'skip') {
@@ -537,6 +773,16 @@ function handle(ws, msg) {
                 if (pb.count <= 0 || E.developableTypes(room.game, mySeat).length === 0) finishBonus(room);
             }
             touch(room, true); broadcast(room); return scheduleAI(room);
+        }
+        case 'undoRequest': {
+            const r = beginUndoRequest(room, mySeat);
+            if (!r.ok) return err(ws, r.message);
+            return;
+        }
+        case 'undoVote': {
+            const r = voteUndo(room, mySeat, !!msg.accept, msg.id);
+            if (!r.ok) return err(ws, r.message);
+            return;
         }
     }
 }
@@ -567,11 +813,20 @@ function load() {
         const arr = JSON.parse(fs.readFileSync(ROOMS_FILE, 'utf8'));
         for (const r of arr) {
             if (r.game) r.game = E.hydrate(r.game);
+            if (!Array.isArray(r.history)) r.history = [];
+            if (typeof r.undoSeq !== 'number') r.undoSeq = 0;
             // Nobody is connected right after a restart. Keep a persisted idle
             // clock; rooms that were active (or saved by an older version)
             // start counting from boot.
             if (typeof r.emptySince !== 'number') { r.emptySince = BOOT_AT; scheduleSave(); }
             rooms.set(r.code, r);
+            if (r.undoRequest) {
+                if (!r.undoRequest.expiresAt || r.undoRequest.expiresAt <= Date.now()) {
+                    r.undoRequest = null;
+                } else {
+                    scheduleUndoTimeout(r);
+                }
+            }
         }
         console.log(`loaded ${rooms.size} rooms`);
     } catch (e) {
@@ -582,6 +837,7 @@ function closeRoom(room, reason) {
     const code = room.code;
     const t = aiTimers.get(code);
     if (t) { clearTimeout(t); aiTimers.delete(code); }
+    clearUndoTimer(room);
     for (const c of conns) {
         if (c.code !== code) continue;
         c.code = null;

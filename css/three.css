@@ -85,7 +85,30 @@ button.mini{min-height:0;padding:2px 8px;font-size:14px;line-height:1.4}
 .toolbar{position:absolute;right:10px;top:10px;z-index:6;display:flex;gap:6px;align-items:center}
 .toolbar .room{display:inline-flex;align-items:center;gap:6px;padding:0 10px;height:40px;border-radius:10px;background:var(--glass);border:1px solid var(--edge);font-family:monospace;letter-spacing:2px;color:var(--brass2)}
 .toolbar .txt{height:40px;min-height:0;background:#6e3b24}
+#btn-undo{background:#4a3a1c;border-color:var(--gold);color:var(--gold2);font-weight:700}
+#btn-undo[aria-disabled="true"],#btn-undo.off{opacity:.45}
+#btn-undo.on{box-shadow:0 0 0 2px var(--gold)}
 .m-only{display:none!important}
+
+/* undo consensus banner */
+.undo-banner{position:absolute;left:50%;transform:translateX(-50%);z-index:18;width:min(520px,calc(100% - 24px));background:linear-gradient(160deg,#2a1f15f5,#17110cf5);border:2px solid var(--gold);border-radius:14px;padding:12px 14px 14px;box-shadow:0 10px 36px #000d;pointer-events:auto}
+.undo-banner[hidden]{display:none}
+.undo-banner .ub-title{font-weight:800;color:var(--gold2);font-size:17px;margin:0 0 6px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.undo-banner .ub-cd{font-variant-numeric:tabular-nums;color:var(--brass2);font-weight:700;white-space:nowrap}
+.undo-banner .ub-body{font-size:15px;line-height:1.55;color:var(--txt)}
+.undo-banner .ub-body b{color:var(--gold2)}
+.undo-banner .ub-actions{display:flex;gap:8px;margin-top:12px;justify-content:center}
+.undo-banner .ub-ok{background:#2a6e3a;border-color:#6cc48a;font-weight:700;min-width:120px}
+.undo-banner .ub-ok:hover:not(:disabled){background:#338a46}
+.undo-banner .ub-no{background:#8a2a22;border-color:#e06a5a;font-weight:700;min-width:120px}
+.undo-banner .ub-no:hover:not(:disabled){background:#a3342a}
+.undo-banner .ub-wait{color:var(--muted);text-align:center;margin-top:8px}
+@media (max-width:899px){
+  .undo-banner{width:calc(100% - 16px);padding:10px 12px 12px}
+  .undo-banner .ub-title{font-size:16px}
+  .undo-banner .ub-actions{flex-wrap:wrap}
+  .undo-banner .ub-ok,.undo-banner .ub-no{flex:1;min-width:0}
+}
 
 /* right: next tiles */
 .side{position:absolute;z-index:4;display:flex;flex-direction:column;gap:6px}
@@ -265,6 +288,7 @@ body.show-log .log{display:block}
   .hud-era{margin-top:4px}
   .toolbar{right:6px;top:6px;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 190px)}
   .toolbar .room{height:34px;padding:0 6px;font-size:14px;letter-spacing:1px}
+  #btn-undo{height:34px;padding:0 8px;font-size:13px}
   .ib{width:34px;height:34px;font-size:18px}
   .opps{left:6px;right:6px;top:auto;bottom:calc(var(--dockh,230px) + 6px);max-width:none;gap:5px;flex-wrap:nowrap;overflow-x:auto}
   .opp{min-height:34px;padding:2px 8px 2px 4px;font-size:14px;gap:4px;flex:none}

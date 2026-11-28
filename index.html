@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="icon" href="data:,">
 <title>工业革命：伯明翰 3D（联机版）</title>
-<link rel="stylesheet" href="css/three.css?v=10">
+<link rel="stylesheet" href="css/three.css?v=11">
 </head>
 <body>
 <!-- 首页 -->
@@ -64,6 +64,7 @@
   <div id="toolbar" class="toolbar">
     <span class="room" title="房间号"><b id="room-code"></b><i id="net-dot" class="dot"></i></span>
     <button id="btn-reclaim" class="txt" hidden>收回控制</button>
+    <button id="btn-undo" class="txt" hidden title="请求悔棋">请求悔棋</button>
     <button id="btn-panels" class="m-only ib" title="产业板"><i data-ic="factory"></i></button>
     <button id="btn-board" class="ib d-only" title="完整产业板"><i data-ic="factory"></i></button>
     <button id="btn-market" class="ib" title="市场与牌堆"><i data-ic="market"></i></button>
@@ -94,6 +95,7 @@
     <button id="an-clear" class="ib an-sub" title="清除我的笔迹" hidden><i data-ic="eraser"></i></button>
     <button id="an-clear-all" class="ib an-sub" title="清除所有人的笔迹" hidden><i data-ic="trash"></i></button>
   </div>
+  <div id="undo-banner" class="undo-banner" hidden></div>
   <div id="dock">
     <div id="panel" class="panel"></div>
     <div id="actions"></div>
@@ -111,6 +113,6 @@
 <script src="js/gameLogic.js?v=9"></script>
 <script src="js/aiPlayer.js?v=4"></script>
 <script src="js/boardAssets.js?v=4"></script>
-<script src="js/three/bb3d.min.js?v=12"></script>
+<script src="js/three/bb3d.min.js?v=13"></script>
 </body>
 </html>

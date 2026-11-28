@@ -24,6 +24,7 @@ export const ICON = {
     plus: svg('<path d="M12 5v14M5 12h14"/>'),
     minus: svg('<path d="M5 12h14"/>'),
     reset: svg('<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'),
+    undo: svg('<path d="M8 8H3V3"/><path d="M3.8 14A9 9 0 1 0 5 7.2"/><path d="M3 8h8"/>'),
     info: svg('<circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r="1" fill="currentColor"/>'),
     close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
     ping: svg('<circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3"/>'),
