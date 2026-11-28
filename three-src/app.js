@@ -356,6 +356,14 @@ class App {
         const top = wide ? $('#opps').getBoundingClientRect().bottom : Math.max($('#hud').getBoundingClientRect().bottom, $('#toolbar').getBoundingClientRect().bottom);
         const dock = $('#dock').getBoundingClientRect();
         document.body.style.setProperty('--dockh', Math.round(window.innerHeight - dock.top) + 'px');
+        // Off-turn preview is position:fixed and out of #dock, so sit it just
+        // above the hand/actions (and, on a narrow screen, the opponent strip).
+        let previewBottom = window.innerHeight - dock.top + 8;
+        if (!wide) {
+            const opps = $('#opps').getBoundingClientRect();
+            if (opps && opps.height) previewBottom = Math.max(previewBottom, window.innerHeight - opps.top + 8);
+        }
+        document.body.style.setProperty('--preview-bottom', Math.round(Math.max(8, previewBottom)) + 'px');
         const bottomEdge = wide ? dock.top : Math.min(dock.top, $('#opps').getBoundingClientRect().top || dock.top);
         const right = wide && !document.body.classList.contains('wide-info') && !document.body.classList.contains('near-side') ? window.innerWidth - $('#side-right').getBoundingClientRect().left : 0;
         this.board.insets = { top: top + 4, bottom: window.innerHeight - bottomEdge + 4, left: 0, right: Math.max(0, right) };
@@ -997,6 +1005,7 @@ class App {
         this.ix.previewSlot = slotKey;
         this.ix.previewReport = reports;
         this.renderPanel();
+        if (this.board) this.layoutInsets();
     }
 
 
@@ -1023,20 +1032,21 @@ class App {
                 const typeName = ix.previewType ? indName(ix.previewType) : '';
                 const picked = (cardName && `已选手牌「${cardName}」` || '') + (typeName ? `${cardName ? '，' : ''}看「${typeName}」` : '');
                 const slots = [...new Set(targets.map(t => `${locationName(t.cityId)}·${indName(t.industryType)}（£${t.cost.total}）`))];
-                let body;
+                let mid;
                 if (slots.length) {
-                    body = `<div class="hint">可建造 ${slots.length} 处（青色高亮）。点一处查看费用，不会真正建造。</div><div class="prev-list">${slots.slice(0, 8).map(s => `<div>${esc(s)}</div>`).join('')}${slots.length > 8 ? `<div class="muted">…共 ${slots.length} 处</div>` : ''}</div>`;
+                    mid = `<div class="hint">可建造 ${slots.length} 处（青色高亮）。点一处查看费用，不会真正建造。</div><div class="prev-list">${slots.slice(0, 8).map(s => `<div>${esc(s)}</div>`).join('')}${slots.length > 8 ? `<div class="muted">…共 ${slots.length} 处</div>` : ''}</div>`;
                 } else {
-                    body = `<div class="hint warn">${esc(this.whyNot('build') || '这张牌（或这种产业）现在没有可建位置。点版图上的空位可查看卡在哪。')}</div>`;
+                    mid = `<div class="hint warn">${esc(this.whyNot('build') || '这张牌（或这种产业）现在没有可建位置。点版图上的空位可查看卡在哪。')}</div>`;
                 }
+                let why = '';
                 if (ix.previewReport && ix.previewSlot) {
                     const [cid] = this.splitKey(ix.previewSlot);
                     const lines = ix.previewReport.flatMap(r => r.ok
                         ? [`${indName(r.ind)}：可以建造，£${(r.cost || r.target.cost).total}`]
                         : r.reasons.map(s => `${indName(r.ind)}：${s}`));
-                    body += `<div class="prev-why"><b>${esc(locationName(cid))}</b>${lines.map(s => `<div>${esc(s)}</div>`).join('')}</div>`;
+                    why = `<div class="prev-why"><b>${esc(locationName(cid))}</b>${lines.map(s => `<div>${esc(s)}</div>`).join('')}</div>`;
                 }
-                el.innerHTML = `<div class="pline"><span class="ptitle"><i class="preview-tag">预览</i>建造可行性</span><span class="hint">${esc(reason)}</span><button data-b="cancel-preview" class="mini">退出预览</button></div><div class="hint">${esc(picked || '选一张手牌，或点右侧下一块产业')}</div>${body}`;
+                el.innerHTML = `<div class="preview-head"><div class="preview-top"><span class="ptitle"><i class="preview-tag">预览</i>建造可行性</span><button data-b="cancel-preview" class="mini">退出预览</button></div><div class="hint">${esc(reason)}</div></div><div class="preview-body"><div class="hint">${esc(picked || '选一张手牌，或点右侧下一块产业')}</div>${mid}</div>${why}`;
                 const x = el.querySelector('[data-b=cancel-preview]');
                 if (x) x.onclick = () => { this.ix.card = null; this.ix.previewType = null; this.ix.previewSlot = null; this.ix.previewReport = null; this.refresh(); };
                 return;

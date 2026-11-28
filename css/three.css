@@ -369,11 +369,31 @@ body.near-side .mk-mini{font-size:16px;justify-content:space-evenly}
 .hud{padding-left:28px}
 body.wide-info #info-l,body.wide-info #info-r,#side-right{padding-top:6px}
 
-/* off-turn build preview */
+/* off-turn build preview: lift the panel above the dock so it stays fully on screen */
 .panel.preview{border-color:#4aa7c8;box-shadow:0 0 0 1px #4aa7c866,0 8px 24px #000a}
 .preview-tag{display:inline-block;margin-right:6px;padding:0 6px;border-radius:6px;background:#1a4a66;color:#9ee7ff;font-size:13px;font-weight:700;letter-spacing:.04em;vertical-align:middle}
-.prev-list{margin:6px 0;display:flex;flex-direction:column;gap:2px;font-size:14px;max-height:9em;overflow:auto}
+.prev-list{margin:6px 0;display:flex;flex-direction:column;gap:2px;font-size:14px}
 .prev-why{margin-top:6px;padding-top:6px;border-top:1px solid var(--edge);font-size:14px}
 .prev-why b{display:block;margin-bottom:2px;color:var(--gold2)}
 .mtile.preview-on{border-color:#5ec8ff;box-shadow:0 0 0 1px #5ec8ff88}
 body.build-preview #panel.preview .hint{white-space:normal}
+body.build-preview #panel.preview{
+  position:fixed;left:50%;transform:translateX(-50%);
+  bottom:var(--preview-bottom,calc(var(--dockh,230px) + 8px));
+  z-index:7;
+  width:min(640px,calc(100vw - 16px));
+  max-height:min(48vh,calc(100dvh - var(--preview-bottom,calc(var(--dockh,230px) + 8px)) - 72px));
+  display:flex;flex-direction:column;overflow:hidden;
+}
+body.build-preview #panel.preview .preview-head{
+  flex:0 0 auto;z-index:1;display:flex;flex-direction:column;gap:4px;
+  padding-bottom:4px;background:rgba(24,18,12,.96)
+}
+body.build-preview #panel.preview .preview-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap}
+body.build-preview #panel.preview .preview-top .ptitle{min-width:0}
+body.build-preview #panel.preview .preview-head .hint{margin:0;min-width:0;flex:none}
+body.build-preview #panel.preview .preview-body{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
+body.build-preview #panel.preview .prev-why{flex:0 0 auto;max-height:8em;overflow:auto;overscroll-behavior:contain;margin:0;background:rgba(24,18,12,.96)}
+@media (max-width:899px){
+  body.build-preview #panel.preview{max-height:min(52vh,calc(100dvh - var(--preview-bottom,calc(var(--dockh,230px) + 8px)) - 64px))}
+}
