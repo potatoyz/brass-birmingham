@@ -16,13 +16,12 @@ const TILE = 0.80, TILE_H = 0.11;
 // Seats 1-4 use the four printed tile sets (assets/tiles/<set>/). The UI
 // accent colours match each set but are pushed further apart in hue AND
 // lightness (teal tiles print as a pale grey-blue, so its accent is a vivid
-// teal); every owned piece also carries a numbered badge, so colour is never
-// the only cue.
+// teal). Placed pieces use a coloured plinth and glow as the owner border;
+// a corner initial badge used to sit on the art and block the view.
 export const PLAYER_SET = ['purple', 'yellow', 'orange', 'teal'];
 export const PLAYER_CSS = ['#a46cf5', '#f5c518', '#ff6a2b', '#19d3c5'];
 export const tilePath = (pid, file) => `assets/tiles/${PLAYER_SET[pid] ? PLAYER_SET[pid] + '/' : ''}${file}`;
 const PLAYER_HEX = PLAYER_CSS.map(c => parseInt(c.slice(1), 16));
-const PLAYER_INK = ['#fff', '#2a1d00', '#fff', '#05302c'];
 const VER = '?v=3d1';
 
 export const ownerInitial = name => { const ch = [...String(name || '?').trim()][0] || '?'; return ch.toUpperCase(); };
@@ -353,20 +352,18 @@ export class Board3D {
         this.gBuiltLinks.add(band);
     }
 
-    // Owner identity on a placed piece: thick coloured plinth, a soft coloured
-    // shadow around it and a numbered badge on the corner.
-    addOwnerMarks(g, pid, w, d, topY, isLink = false) {
+    // Owner identity on a placed piece: thick coloured plinth and a soft
+    // coloured glow around it. No corner initial/seat badge — it covered the
+    // tile art; the coloured border is enough to show who owns the piece.
+    addOwnerMarks(g, pid, w, d, _topY, isLink = false) {
         const col = PLAYER_HEX[pid] || 0x888888;
         const glow = new Mesh(new PlaneGeometry(w + (isLink ? 0.3 : 0.42), d + (isLink ? 0.3 : 0.42)),
             new MeshBasicMaterial({ map: this.glowTex(), color: col, transparent: true, opacity: 0.95, depthWrite: false }));
+        glow.name = 'ownerGlow';
         glow.rotation.x = -Math.PI / 2; glow.position.y = 0.006; g.add(glow);
         const plinth = new Mesh(new BoxGeometry(w + 0.16, 0.06, d + 0.16), this.mat(col, { roughness: 0.45 }));
+        plinth.name = 'ownerPlinth';
         plinth.position.y = 0.03; plinth.castShadow = !this.low; g.add(plinth);
-        const bs = isLink ? 0.3 : 0.34;
-        const badge = new Mesh(new PlaneGeometry(bs, bs), new MeshBasicMaterial({ map: this.badgeTex(pid), transparent: true, depthWrite: false }));
-        badge.rotation.x = -Math.PI / 2;
-        badge.position.set(-w / 2 + (isLink ? 0.02 : 0.04), topY + 0.012, -d / 2 + (isLink ? 0.02 : 0.04));
-        badge.renderOrder = 2; g.add(badge);
     }
 
     glowTex() {
@@ -377,27 +374,6 @@ export class Board3D {
         gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.55, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
         x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
         const t = new CanvasTexture(c); this.texCache.set('glow', t); return t;
-    }
-
-    // round badge: name initial big, seat number small, in the owner colour
-    badgeTex(pid) {
-        const p = this.state && this.state.players[pid];
-        const ini = p ? ownerInitial(p.name) : '?';
-        const key = `badge:${pid}:${ini}`;
-        if (this.texCache.has(key)) return this.texCache.get(key);
-        const c = document.createElement('canvas'); c.width = c.height = 128;
-        const x = c.getContext('2d');
-        x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2);
-        x.fillStyle = PLAYER_CSS[pid] || '#888'; x.fill();
-        x.lineWidth = 9; x.strokeStyle = '#111'; x.stroke();
-        x.fillStyle = PLAYER_INK[pid] || '#fff';
-        x.textAlign = 'center'; x.textBaseline = 'middle';
-        x.font = 'bold 62px "Noto Sans CJK SC","Microsoft YaHei",sans-serif';
-        x.fillText(ini, 54, 60);
-        x.font = 'bold 36px sans-serif';
-        x.fillText(String(pid + 1), 96, 92);
-        const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 4;
-        this.texCache.set(key, t); return t;
     }
 
     // "只看某玩家": everyone else's pieces fade while hovering a player card
