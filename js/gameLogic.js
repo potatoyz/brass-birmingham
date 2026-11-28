@@ -128,6 +128,136 @@ class GameLogic {
         };
     }
 
+    // Why a build at this slot / industry is or is not legal. Uses the same
+    // checks as checkBuildTarget / hasCardForBuild / calculateBuildCost, and
+    // optionally a specific card. Display only — never mutates state.
+    explainBuild(playerId, cityId, slotIndex, industryType, cardIndex = null) {
+        const reasons = [];
+        const name = (INDUSTRY_DISPLAY[industryType] && INDUSTRY_DISPLAY[industryType].name) || industryType;
+        const loc = locationName(cityId);
+        const existing = isBreweryFarm(cityId)
+            ? this.state.breweryFarmTiles[cityId]
+            : this.state.boardIndustries[`${cityId}_${slotIndex}`];
+        const player = this.state.players[playerId];
+
+        if (isCity(cityId)) {
+            const city = CITIES[cityId];
+            const raw = city.slots[slotIndex];
+            const allowed = Array.isArray(raw) ? raw : [raw];
+            if (!allowed.includes(industryType)) {
+                reasons.push(`该空位不能建${name}`);
+            } else if (!existing && allowed.length > 1) {
+                const vacantSingle = new Set();
+                city.slots.forEach((slotTypes, i) => {
+                    const a = Array.isArray(slotTypes) ? slotTypes : [slotTypes];
+                    if (!this.state.boardIndustries[`${cityId}_${i}`] && a.length === 1) vacantSingle.add(a[0]);
+                });
+                if (vacantSingle.has(industryType)) {
+                    reasons.push(`应优先建在${loc}仅有${name}图标的空位`);
+                }
+            }
+        } else if (isBreweryFarm(cityId) && industryType !== INDUSTRY_TYPES.BREWERY) {
+            reasons.push('农场只能建酿酒厂');
+        }
+
+        const nextTile = this.state.getNextTile(playerId, industryType);
+        if (!nextTile) {
+            reasons.push(`${name}板块已用完`);
+        } else {
+            if (this.state.era === ERA.CANAL && !nextTile.canalEra) reasons.push(`${name}这一级不能在运河时代建造`);
+            if (this.state.era === ERA.RAIL && !nextTile.railEra) reasons.push(`${name}这一级不能在铁路时代建造`);
+        }
+
+        if (this.state.era === ERA.CANAL && isCity(cityId)) {
+            const city = CITIES[cityId];
+            for (let i = 0; i < city.slots.length; i++) {
+                if (i === slotIndex) continue;
+                const t = this.state.boardIndustries[`${cityId}_${i}`];
+                if (t && t.playerId === playerId) {
+                    reasons.push(`运河时代每个城市只能有你的一块产业，你已在${loc}建过`);
+                    break;
+                }
+            }
+        }
+
+        if (existing) {
+            if (existing.type !== industryType) reasons.push('只能用更高等级的同种产业盖建');
+            else if (!nextTile || nextTile.level <= existing.tileData.level) reasons.push('盖建需要比现有板块更高等级');
+            else if (existing.playerId !== playerId) {
+                if (existing.type !== INDUSTRY_TYPES.COAL_MINE && existing.type !== INDUSTRY_TYPES.IRON_WORKS) {
+                    reasons.push('不能盖建对手的这块产业（只有煤矿/铁厂在该资源耗尽时可以）');
+                } else if (!this.isResourceDepleted(existing.type)) {
+                    reasons.push('盖建对手煤矿/铁厂需要该资源在地图和市场都已耗尽');
+                }
+            }
+        }
+
+        // Card restrictions (same rules as hasCardForBuild / getValidCardsForAction).
+        const isFarm = isBreweryFarm(cityId);
+        const inNetwork = this.state.isInNetwork(playerId, cityId);
+        const industryCardOk = inNetwork || this.playerHasNoTilesOnBoard(playerId);
+        const cardFits = (card) => {
+            if (!card) return false;
+            if (card.type === CARD_TYPES.LOCATION) return !isFarm && card.location === cityId;
+            if (card.type === CARD_TYPES.INDUSTRY) return card.industryTypes.includes(industryType) && industryCardOk;
+            if (card.type === CARD_TYPES.WILD_LOCATION) return !isFarm;
+            if (card.type === CARD_TYPES.WILD_INDUSTRY) return industryCardOk;
+            return false;
+        };
+        if (cardIndex != null) {
+            const card = player.hand[cardIndex];
+            if (!cardFits(card)) {
+                if (!card) reasons.push('手牌限制：还没有选牌');
+                else if (card.type === CARD_TYPES.LOCATION && (isFarm || card.location !== cityId)) {
+                    reasons.push(isFarm ? '手牌限制：地点牌不能用于农场酿酒厂，需要酿酒厂产业牌' : `手牌限制：这张地点牌只能在${locationName(card.location)}使用`);
+                } else if (card.type === CARD_TYPES.INDUSTRY && !card.industryTypes.includes(industryType)) {
+                    reasons.push('手牌限制：这张产业牌与此处要建的类型不符');
+                } else if ((card.type === CARD_TYPES.INDUSTRY || card.type === CARD_TYPES.WILD_INDUSTRY) && !industryCardOk) {
+                    reasons.push(`没有网络：用产业牌建造需要${loc}已在你的网络里`);
+                } else if (card.type === CARD_TYPES.WILD_LOCATION && isFarm) {
+                    reasons.push('手牌限制：万能地点牌不能用于农场酿酒厂');
+                } else {
+                    reasons.push('手牌限制：这张牌不能在这里建造');
+                }
+            }
+        } else if (!this.hasCardForBuild(playerId, cityId, industryType)) {
+            if (!industryCardOk) reasons.push(`没有网络：用产业牌建造需要${loc}已在你的网络里，而你也没有该地点牌`);
+            else reasons.push('手牌限制：没有对应的地点牌或产业牌');
+        }
+
+        // Money / coal / iron: reuse calculateBuildCost, briefly lifting the cash cap
+        // so a money shortfall can be told apart from a missing resource.
+        let cost = null;
+        if (nextTile) {
+            const money = player.money;
+            player.money = 1e9;
+            let costOpen = null;
+            try { costOpen = this.calculateBuildCost(playerId, industryType, cityId); }
+            finally { player.money = money; }
+            if (!costOpen) {
+                if (nextTile.costCoal > 0 && this.state.findCoalSource(cityId, playerId).length < nextTile.costCoal) {
+                    reasons.push('没有煤：需要连到有煤的煤矿，或连到商人才能买市场煤');
+                } else if (nextTile.costIron > 0 && this.state.findIronSource(playerId).length < nextTile.costIron) {
+                    reasons.push('没有铁：铁厂或铁市场上没有足够的铁');
+                } else {
+                    reasons.push('现在拿不到建造所需的煤或铁');
+                }
+            } else if (costOpen.total > money) {
+                reasons.push(`钱不够：这里建造需要 £${costOpen.total}，你只有 £${money}`);
+            } else {
+                cost = costOpen;
+            }
+        }
+
+        if (reasons.length) return { ok: false, reasons, cost };
+        return {
+            ok: true,
+            reasons: [],
+            cost,
+            target: { cityId, slotIndex, industryType, tileData: nextTile, cost },
+        };
+    }
+
     // Does the player have no presence on the board at all? (Enables the
     // "build anywhere with an Industry card" exception.)
     playerHasNoTilesOnBoard(playerId) {

@@ -8,6 +8,7 @@ import {
     PCFSoftShadowMap, DoubleSide, MOUSE, TOUCH, BufferGeometry, Float32BufferAttribute,
 } from 'three';
 import { ROUTES } from './routes.js';
+import { incomeStackedUV } from './incomeTrack.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export const S = 20;                         // board edge in world units
@@ -72,8 +73,9 @@ export class Board3D {
 
         this.gSlots = new Group(); this.gLinks = new Group(); this.gTiles = new Group();
         this.gBuiltLinks = new Group(); this.gMerch = new Group(); this.gMarket = new Group(); this.gFx = new Group();
-        sc.add(this.gSlots, this.gLinks, this.gTiles, this.gBuiltLinks, this.gMerch, this.gMarket, this.gFx);
-        this.anims = []; this.fxSpeed = 1; this.merchPos = [];
+        this.gIncome = new Group();
+        sc.add(this.gSlots, this.gLinks, this.gTiles, this.gBuiltLinks, this.gMerch, this.gMarket, this.gFx, this.gIncome);
+        this.anims = []; this.fxSpeed = 1; this.merchPos = []; this.incomeMovers = []; this.incomeMarks = new Map();
 
         this.buildSlots();
         this.buildLinkHits();
@@ -259,6 +261,7 @@ export class Board3D {
         for (const [cid, l] of Object.entries(state.boardLinks || {})) this.addLink(cid, l);
         this.addMerchants(state);
         this.addMarkets(state);
+        this.syncIncome(state);
         if (this.focus != null) { const f = this.focus; this.focus = undefined; this.setFocus(f); }
         this.applyHighlights();
         this.dirty = true;
@@ -440,18 +443,22 @@ export class Board3D {
     }
 
     // ------------------------------------------------------------------ highlights
-    setHighlights({ slots = [], links = [], tiles = [], sel = [] } = {}) {
-        this.hl = { slots: new Set(slots), links: new Set(links), tiles: new Set(tiles), sel: new Set(sel) };
+    setHighlights({ slots = [], links = [], tiles = [], sel = [], preview = false } = {}) {
+        this.hl = { slots: new Set(slots), links: new Set(links), tiles: new Set(tiles), sel: new Set(sel), preview: !!preview };
         this.applyHighlights();
         this.dirty = true;
     }
 
     applyHighlights() {
+        const preview = !!this.hl.preview;
+        const slotCol = preview ? 0x5ec8ff : 0xffd34d;
+        const selCol = preview ? 0x7dffd0 : 0x4dff88;
         for (const [key, m] of this.slotMeshes) {
             const on = this.hl.slots.has(key), s = this.hl.sel.has(key);
-            m.material.opacity = s ? 0.55 : on ? 0.35 : 0;
-            m.material.color.setHex(s ? 0x4dff88 : 0xffd34d);
+            m.material.opacity = s ? 0.55 : on ? (preview ? 0.42 : 0.35) : 0;
+            m.material.color.setHex(s ? selCol : slotCol);
             m.userData.active = on || s;
+            m.userData.preview = preview && (on || s);
         }
         for (const g of this.gLinks.children) {
             const id = g.userData.connId, on = this.hl.links.has(id), s = this.hl.sel.has(id);
@@ -754,7 +761,104 @@ export class Board3D {
         const t = new CanvasTexture(c); this.texCache.set('ring', t); return t;
     }
 
+    // ------------------------------------------------------------------ income track
+    // Player-coloured tokens on the printed income wells around the board.
+    // Positions come from three-src/incomeTrack.js (measured on board.jpg).
+    incomeWorld(space, index = 0, count = 1, y = 0.16) {
+        const [u, v] = incomeStackedUV(space, index, count);
+        return toWorld(u, v, y);
+    }
+
+    syncIncome(state) {
+        const players = (state && state.players) || [];
+        const bySpace = new Map();
+        players.forEach((p, pid) => {
+            const space = p && p.incomeSpace != null ? p.incomeSpace : 10;
+            if (!bySpace.has(space)) bySpace.set(space, []);
+            bySpace.get(space).push(pid);
+        });
+        const want = new Set();
+        const targets = new Map();
+        for (const [space, pids] of bySpace) {
+            pids.forEach((pid, i) => {
+                want.add(pid);
+                targets.set(pid, { space, index: i, count: pids.length, pos: this.incomeWorld(space, i, pids.length, 0.16) });
+            });
+        }
+        for (const pid of [...this.incomeMarks.keys()]) {
+            if (!want.has(pid)) {
+                const m = this.incomeMarks.get(pid);
+                this.gIncome.remove(m);
+                this.incomeMarks.delete(pid);
+            }
+        }
+        this.incomeMovers = (this.incomeMovers || []).filter(mv => want.has(mv.pid));
+        for (const [pid, t] of targets) {
+            let g = this.incomeMarks.get(pid);
+            if (!g) {
+                g = this.makeIncomeMarker(pid, players[pid]);
+                this.gIncome.add(g);
+                this.incomeMarks.set(pid, g);
+                g.position.copy(t.pos);
+                g.userData.space = t.space;
+            } else if (g.userData.space !== t.space || g.userData.stack !== t.index + '/' + t.count) {
+                const from = g.position.clone();
+                // if already mid-move, start from the current visual position
+                const prev = (this.incomeMovers || []).find(m => m.pid === pid);
+                if (prev) from.copy(g.position);
+                this.incomeMovers = (this.incomeMovers || []).filter(m => m.pid !== pid);
+                const sp = this.fxSpeed;
+                if (!(sp > 0)) { g.position.copy(t.pos); }
+                else {
+                    this.incomeMovers.push({ pid, mesh: g, from, to: t.pos.clone(), t0: performance.now(), dur: 700 / sp });
+                }
+                g.userData.space = t.space;
+            }
+            g.userData.stack = t.index + '/' + t.count;
+            g.userData.incomeSpace = t.space;
+        }
+        this.dirty = true;
+    }
+
+    makeIncomeMarker(pid, player) {
+        const g = new Group();
+        const col = PLAYER_HEX[pid] || 0x888888;
+        const body = new Mesh(new CylinderGeometry(0.13, 0.15, 0.22, 16), this.mat(col, { roughness: 0.45, metalness: 0.15 }));
+        body.position.y = 0.11; body.castShadow = !this.low; g.add(body);
+        const rim = new Mesh(new CylinderGeometry(0.155, 0.155, 0.03, 16), this.mat(0x111111, { roughness: 0.7 }));
+        rim.position.y = 0.02; g.add(rim);
+        const cap = new Mesh(new CylinderGeometry(0.11, 0.11, 0.04, 16), this.mat(col, { roughness: 0.35 }));
+        cap.position.y = 0.23; g.add(cap);
+        g.userData = { kind: 'income', pid, space: 0 };
+        g.name = 'income-' + pid;
+        return g;
+    }
+
+    incomeMarkerInfo() {
+        return [...this.incomeMarks.entries()].map(([pid, g]) => ({
+            pid, space: g.userData.incomeSpace, stack: g.userData.stack,
+            x: g.position.x, y: g.position.y, z: g.position.z,
+        }));
+    }
+
+    stepIncome() {
+        const movers = this.incomeMovers;
+        if (!movers || !movers.length) return;
+        const now = performance.now();
+        this.incomeMovers = movers.filter(m => {
+            if (!m.mesh.parent) return false;
+            const k = Math.min(1, (now - m.t0) / m.dur);
+            const e = easeInOut(k);
+            m.mesh.position.lerpVectors(m.from, m.to, e);
+            m.mesh.position.y = m.from.y + (m.to.y - m.from.y) * e + Math.sin(Math.PI * e) * 0.28;
+            if (k >= 1) { m.mesh.position.copy(m.to); return false; }
+            return true;
+        });
+        this.dirty = true;
+    }
+
     tick(t) {
+        this.stepIncome();
         if (this.anims.length) {
             const now = performance.now();
             this.anims = this.anims.filter(a => {

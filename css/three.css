@@ -354,3 +354,26 @@ body.near-side .mk-mini{font-size:16px;justify-content:space-evenly}
 .le.income{color:var(--gold2)}
 .ticker .le .ld{display:none}
 .ticker .le .lb,.ticker .le .lm{display:flex;min-width:0;overflow:hidden}
+
+/* draggable info panels */
+.drag-handle{position:absolute;top:4px;left:4px;z-index:8;width:22px;height:22px;padding:3px 5px;border:0;border-radius:6px;background:#0006;color:var(--muted);cursor:grab;display:flex;flex-direction:column;justify-content:center;gap:3px;pointer-events:auto}
+.drag-handle span{display:block;height:2px;background:currentColor;border-radius:1px;opacity:.85}
+.drag-handle:hover,.drag-handle.on{background:#000a;color:var(--gold2)}
+.drag-handle.on,.dragging .drag-handle{cursor:grabbing}
+.hud,.opps,.side,#info-l,#info-r,.ticker,.info-col{position:absolute}
+.hud,.opps,.side,#ticker,#info-l,#info-r{touch-action:none}
+.hud.is-dragged,.opps.is-dragged,#side-right.is-dragged,#info-l.is-dragged,#info-r.is-dragged,#ticker.is-dragged{z-index:8}
+.dragging{opacity:.95;z-index:9!important;user-select:none}
+.info-col .drag-handle,.info-col.is-dragged,.info-col.dragging{pointer-events:auto}
+.hud,.opps,#side-right,#info-l,#info-r,.ticker{/* room for the handle */}
+.hud{padding-left:28px}
+body.wide-info #info-l,body.wide-info #info-r,#side-right{padding-top:6px}
+
+/* off-turn build preview */
+.panel.preview{border-color:#4aa7c8;box-shadow:0 0 0 1px #4aa7c866,0 8px 24px #000a}
+.preview-tag{display:inline-block;margin-right:6px;padding:0 6px;border-radius:6px;background:#1a4a66;color:#9ee7ff;font-size:13px;font-weight:700;letter-spacing:.04em;vertical-align:middle}
+.prev-list{margin:6px 0;display:flex;flex-direction:column;gap:2px;font-size:14px;max-height:9em;overflow:auto}
+.prev-why{margin-top:6px;padding-top:6px;border-top:1px solid var(--edge);font-size:14px}
+.prev-why b{display:block;margin-bottom:2px;color:var(--gold2)}
+.mtile.preview-on{border-color:#5ec8ff;box-shadow:0 0 0 1px #5ec8ff88}
+body.build-preview #panel.preview .hint{white-space:normal}

@@ -5,6 +5,8 @@ import { Net } from './net.js';
 import { Fx, diffStates } from './fx.js';
 import { ICON } from './icons.js';
 import { Annotator } from './annot.js';
+import { initDragPanels } from './dragPanels.js';
+import { loanIncomePreview } from './incomeTrack.js';
 
 const $ = s => document.querySelector(s);
 const hhmm = ts => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -23,6 +25,15 @@ const ACT = [
 ];
 const ACT_NAME = Object.fromEntries(ACT);
 const ic = n => ICON[n] || '';
+const loanFns = () => ({ incomeLevelFromSpace, incomeHighestSpaceOfLevel, LOAN_INCOME_PENALTY, MIN_INCOME, LOAN_AMOUNT });
+const loanCost = (space) => {
+    const d = loanIncomePreview(space, loanFns());
+    const sign = n => (n > 0 ? '+' : '') + n;
+    d.label = `回退 ${d.spaces} 格，收入 ${sign(d.fromLevel)} → ${sign(d.toLevel)}`;
+    d.detail = `棋子从第 ${d.fromSpace} 格移到第 ${d.toSpace} 格`;
+    return d;
+};
+
 const ROMAN_ = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ', 'Ⅶ', 'Ⅷ'];
 
 function cardImg(card) {
@@ -80,10 +91,17 @@ class App {
         this.annot.onPing = m => { if (!m.mine) this.fx.sfx.play('link', { rate: 1.7, volume: 0.45 }); };
         document.querySelectorAll('[data-ic]').forEach(el => { el.outerHTML = ic(el.dataset.ic); });
         this.bindStatic();
+        this.dragPanels = initDragPanels({
+            getControls: () => this.board && this.board.controls,
+            onReset: () => { if (this.board) { this.layoutInsets(); this.placeInfo(); } },
+            onMoved: () => { if (this.board) this.layoutInsets(); },
+        });
+        this.dragPanels.bindAll();
         this.autoJoin();
     }
 
-    freshIx(card = null) { return { mode: 'idle', card, slot: null, ind: null, links: [], sell: [], beerM: {}, dev: [], scout: [] }; }
+    freshIx(card = null) { return { mode: 'idle', card, slot: null, ind: null, links: [], sell: [], beerM: {}, dev: [], scout: [], previewType: null }; }
+
 
     // ---------------------------------------------------------------- shell
     show(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
@@ -131,6 +149,7 @@ class App {
         $('#btn-market').onclick = () => this.marketModal();
         $('#mk-mini').onclick = () => this.marketModal();
         $('#btn-settings').onclick = () => this.settingsModal();
+        $('#btn-reset-panels').onclick = () => { this.dragPanels.reset(); toast('已恢复信息板块的默认位置', 'success'); };
         $('#btn-board2').onclick = () => this.openBoardModal();
         $('#btn-seats').onclick = () => this.seatsModal();
         $('#btn-exit').onclick = () => {
@@ -351,9 +370,19 @@ class App {
     }
 
     // All the derived "what can I do" data for the current situation.
-    buildTargets() { return this.myTurn() ? this.logic.getValidBuildTargets(this.me) : []; }
+    // allMyBuildTargets always uses the same engine function as a real turn;
+    // buildTargets() is what a real action may submit (only on your turn).
+    allMyBuildTargets() { return (this.me >= 0 && this.logic) ? this.logic.getValidBuildTargets(this.me) : []; }
+    buildTargets() { return this.myTurn() ? this.allMyBuildTargets() : []; }
     cardsFor(t) { return this.logic.getValidCardsForAction(this.me, ACTIONS.BUILD, t); }
-    targetsWithCard(card) { return this.buildTargets().filter(t => card == null || this.cardsFor(t).includes(card)); }
+    targetsWithCard(card) {
+        let t = this.allMyBuildTargets();
+        if (card != null) t = t.filter(x => this.cardsFor(x).includes(card));
+        if (!this.myTurn() && this.ix.previewType) t = t.filter(x => x.industryType === this.ix.previewType);
+        return t;
+    }
+    isBuildPreview() { return !this.myTurn() && this.me >= 0 && this.msg && this.msg.room.status === 'playing' && (this.ix.card != null || this.ix.previewType); }
+
 
     refresh() {
         if (!this.state) return;
@@ -389,6 +418,7 @@ class App {
         const inc = incomeLevelFromSpace(p.incomeSpace);
         $('#hud-income b').textContent = (inc > 0 ? '+' : '') + inc;
         $('#hud-income').classList.toggle('neg', inc < 0);
+        $('#hud-income').title = `收入（轨道第 ${p.incomeSpace} 格，每轮结束领取 £${inc}）`;
         $('#hud-vp b').textContent = p.vp;
         $('#hud-spent b').textContent = '£' + ((s.moneySpentThisRound || {})[this.me] || 0);
         const left = cur ? s.actionsPerTurn - s.actionsThisTurn : 0;
@@ -461,9 +491,12 @@ class App {
         this.openModal('动画与声音', `
           <div class="set-row"><span>${ic('speed')} 动作动画</span><span class="segs">${row('', 'normal', '正常')}${row('', 'fast', '快速')}${row('', 'off', '关闭')}</span></div>
           <div class="set-row"><span>${ic(f.sfx.muted ? 'mute' : 'sound')} 音效</span><span class="segs"><button class="seg${f.sfx.muted ? '' : ' on'}" data-snd="1">开</button><button class="seg${f.sfx.muted ? ' on' : ''}" data-snd="0">关</button></span></div>
-          <p class="muted small">${f.reduced ? '系统开启了"减少动态效果"，默认用快速动画。' : '对手和 AI 的动作也会按顺序播放；连续多步时自动加速。'}</p>`);
+          <div class="set-row"><span>${ic('reset')} 信息板块</span><button class="seg" data-reset-panels="1">恢复默认位置</button></div>
+          <p class="muted small">${f.reduced ? '系统开启了"减少动态效果"，默认用快速动画。' : '对手和 AI 的动作也会按顺序播放；连续多步时自动加速。'}各信息板块可从左上角手柄拖到自己喜欢的位置，会保存在本机。</p>`);
         $('#modal-body').querySelectorAll('[data-fx]').forEach(b => b.onclick = () => { f.setMode(b.dataset.fx); this.settingsModal(); });
         $('#modal-body').querySelectorAll('[data-snd]').forEach(b => b.onclick = () => { f.sfx.muted = b.dataset.snd === '0'; if (!f.sfx.muted) f.sfx.play('coin'); this.settingsModal(); });
+        const rp = $('#modal-body [data-reset-panels]');
+        if (rp) rp.onclick = () => { this.dragPanels.reset(); this.closeModal(); toast('已恢复信息板块的默认位置', 'success'); };
     }
 
     // Right side: one small icon per industry showing only the next tile.
@@ -488,7 +521,21 @@ class App {
               <div class="mcost">${cost}</div></div>`;
         }).join('');
         box.querySelectorAll('.mtile.can').forEach(el => el.onclick = () => this.toggleDevelop(el.dataset.type));
+        if (!this.myTurn() && this.me >= 0) {
+            box.querySelectorAll('.mtile[data-type]').forEach(el => {
+                const type = el.dataset.type;
+                el.classList.toggle('preview-on', this.ix.previewType === type);
+                el.style.cursor = 'pointer';
+                const prev = el.onclick;
+                el.onclick = ev => {
+                    if (prev && el.classList.contains('can')) return prev(ev);
+                    this.ix.previewType = this.ix.previewType === type ? null : type;
+                    this.refresh();
+                };
+            });
+        }
     }
+
 
     // per-level remaining counts, e.g. Ⅰ×0 Ⅱ×2 … (used-up levels dimmed)
     levelGroups(pid, type) {
@@ -605,7 +652,10 @@ class App {
                 if (!linked.length) return `没有连到收购商人：你的${own.map(([k, t]) => locationName(k.split('_')[0]) + indName(t.type)).join('、')}都没有连到收购该产品的商人`;
                 return '啤酒不足：可卖的产业需要啤酒，但相连的酿酒厂和商人都没有可用的啤酒';
             }
-            case 'loan': return `收入太低：当前收入 ${s.getIncomeLevel(me)}，贷款要降 3 级，不能低于 -10`;
+            case 'loan': {
+                const d = loanCost(s.players[me].incomeSpace);
+                return `收入太低：当前收入 ${s.getIncomeLevel(me)}（第 ${d.fromSpace} 格），贷款会${d.label}，不能低于 -10`;
+            }
             case 'scout': return /3 张/.test(base) ? `${base}（你只有 ${p.hand.length} 张）` : base;
             default: return base;
         }
@@ -649,7 +699,7 @@ class App {
             sr.classList.remove('mat4');
             if (sr.scrollHeight > maxH + 1) sr.classList.add('mat4');   // short screens: 4 columns, 2 rows
         } else if (!wide) Object.assign(sr.style, { left: '', top: '', width: '', maxHeight: '' });
-        if (!wide) { this.renderLog(); this.renderPlayers(); return; }
+        if (!wide) { this.renderLog(); this.renderPlayers(); if (this.dragPanels) this.dragPanels.applyAll(); return; }
         const lAvail = r.left - gap - 64, rAvail = W - gap - r.right - gap;
         const over = (b, x0, x1) => b && x0 < b.right && x1 > b.left;
         const lw = Math.min(maxW, lAvail), lx = Math.round(r.left - gap - lw);
@@ -666,7 +716,9 @@ class App {
         // "next tile" panel: same column, right under the next-round box
         const st = Math.round($('#info-r').getBoundingClientRect().bottom + 10);
         Object.assign($('#side-right').style, { left: rx + 'px', top: st + 'px', width: Math.min(MATW, rAvail) + 'px', maxHeight: Math.round(H - st - 10) + 'px' });
+        if (this.dragPanels) this.dragPanels.applyAll();
     }
+
 
     renderInfo() {
         const s = this.state; if (!s || !this.msg) return;
@@ -804,7 +856,7 @@ class App {
 
     onCard(i) {
         const ix = this.ix;
-        if (!this.myTurn()) { this.ix.card = ix.card === i ? null : i; this.renderHand(); return; }
+        if (!this.myTurn()) { this.ix.card = ix.card === i ? null : i; this.refresh(); return; }
         if (ix.mode === 'scout') {
             const k = ix.scout.indexOf(i);
             if (k >= 0) ix.scout.splice(k, 1); else if (ix.scout.length < 3) ix.scout.push(i); else toast('侦察只需弃 3 张牌', 'warn');
@@ -831,7 +883,12 @@ class App {
         if (!hit) return;
         const ix = this.ix, turn = this.myTurn();
         if (hit.kind === 'slot' || (hit.kind === 'tile' && hit.slotKey && ix.mode !== 'sell')) {
-            if (!turn) { if (hit.kind === 'tile') this.tilePopup(hit); return; }
+            if (!turn) {
+                const key = hit.kind === 'slot' ? hit.key : hit.slotKey;
+                if (key) this.showBuildPreview(key);
+                else if (hit.kind === 'tile') this.tilePopup(hit);
+                return;
+            }
             if (!['idle', 'build'].includes(ix.mode)) { if (hit.kind === 'tile') this.tilePopup(hit); return; }
             const key = hit.kind === 'slot' ? hit.key : hit.slotKey;
             let opts = this.buildOptions(key);
@@ -886,7 +943,7 @@ class App {
 
     // Highlights on the board for the current step.
     updateHighlights() {
-        const ix = this.ix, h = { slots: [], links: [], tiles: [], sel: [] };
+        const ix = this.ix, h = { slots: [], links: [], tiles: [], sel: [], preview: false };
         if (this.myTurn()) {
             if (ix.mode === 'idle' || (ix.mode === 'build' && !ix.slot)) {
                 h.slots = [...new Set(this.targetsWithCard(ix.card).map(t => `${t.cityId}_${t.slotIndex}`))];
@@ -900,9 +957,48 @@ class App {
                 h.tiles = this.logic.getValidSellTargets(this.me).map(t => t.key);
                 h.sel = ix.sell.slice();
             }
+        } else if (this.isBuildPreview()) {
+            // Client-only preview of *this* player's legal builds, never submitted.
+            h.preview = true;
+            h.slots = [...new Set(this.targetsWithCard(ix.card).map(t => `${t.cityId}_${t.slotIndex}`))];
         }
         this.board.setHighlights(h);
+        document.body.classList.toggle('build-preview', !!h.preview);
     }
+
+    // Off-turn (or any inspect): explain a slot with the same engine checks.
+    // Never sends an action.
+    showBuildPreview(slotKey) {
+        const [cityId, si] = this.splitKey(slotKey);
+        const types = [];
+        if (isCity(cityId) && CITIES[cityId]) {
+            const raw = CITIES[cityId].slots[si];
+            types.push(...(Array.isArray(raw) ? raw : [raw]));
+        } else if (isBreweryFarm(cityId)) types.push(INDUSTRY_TYPES.BREWERY);
+        const card = this.ix.card;
+        const want = this.ix.previewType;
+        const reports = (want ? types.filter(t => t === want) : types).map(ind => {
+            const r = this.logic.explainBuild(this.me, cityId, si, ind, card);
+            return { ind, ...r };
+        });
+        const ok = reports.filter(r => r.ok);
+        const loc = locationName(cityId);
+        if (ok.length) {
+            const bits = ok.map(r => {
+                const cost = r.cost || r.target.cost;
+                return `${indName(r.ind)}（£${cost.total}${cost.coal ? ` · 煤 ${cost.coal}` : ''}${cost.iron ? ` · 铁 ${cost.iron}` : ''}）`;
+            });
+            toast(`预览：这里可以建造 ${bits.join(' 或 ')}。现在不是你的回合，不会真正建造。`, 'ok');
+        } else {
+            const why = reports.flatMap(r => r.reasons.map(s => `${indName(r.ind)}：${s}`));
+            const unique = [...new Set(why)];
+            toast(`预览：现在不能在${loc}建造。${unique.slice(0, 3).join('；')}`, 'warn');
+        }
+        this.ix.previewSlot = slotKey;
+        this.ix.previewReport = reports;
+        this.renderPanel();
+    }
+
 
     // ---------------------------------------------------------------- step panel
     renderPanel() {
@@ -915,11 +1011,37 @@ class App {
             : need ? '<div class="row warn">请在下方手牌中选一张要弃掉的牌</div>' : '';
         if (!this.msg || this.msg.room.status === 'ended') { el.hidden = true; return; }
         if (!turn) {
-            el.hidden = false; el.className = 'panel wait';
+            el.hidden = false;
             const cur = s.players[s.currentPlayerId];
             const reason = this.me < 0 ? '你在观战' : this.busy ? '已提交，等待服务器…' : !this.net.connected ? '连接中断，正在重连…'
                 : this.msg.pendingBonus && this.msg.pendingBonus.waiting != null ? `等待 ${s.players[this.msg.pendingBonus.waiting].name} 选择奖励…`
                 : s.players[this.me] && s.players[this.me].isAI && s.currentPlayerId === this.me ? '你的座位正由 AI 代打（可点顶部"收回控制"）' : `等待 ${cur.name} 行动…`;
+            if (this.isBuildPreview()) {
+                el.className = 'panel preview';
+                const targets = this.targetsWithCard(ix.card);
+                const cardName = ix.card != null && p.hand[ix.card] ? cardDisplayName(p.hand[ix.card]) : '';
+                const typeName = ix.previewType ? indName(ix.previewType) : '';
+                const picked = (cardName && `已选手牌「${cardName}」` || '') + (typeName ? `${cardName ? '，' : ''}看「${typeName}」` : '');
+                const slots = [...new Set(targets.map(t => `${locationName(t.cityId)}·${indName(t.industryType)}（£${t.cost.total}）`))];
+                let body;
+                if (slots.length) {
+                    body = `<div class="hint">可建造 ${slots.length} 处（青色高亮）。点一处查看费用，不会真正建造。</div><div class="prev-list">${slots.slice(0, 8).map(s => `<div>${esc(s)}</div>`).join('')}${slots.length > 8 ? `<div class="muted">…共 ${slots.length} 处</div>` : ''}</div>`;
+                } else {
+                    body = `<div class="hint warn">${esc(this.whyNot('build') || '这张牌（或这种产业）现在没有可建位置。点版图上的空位可查看卡在哪。')}</div>`;
+                }
+                if (ix.previewReport && ix.previewSlot) {
+                    const [cid] = this.splitKey(ix.previewSlot);
+                    const lines = ix.previewReport.flatMap(r => r.ok
+                        ? [`${indName(r.ind)}：可以建造，£${(r.cost || r.target.cost).total}`]
+                        : r.reasons.map(s => `${indName(r.ind)}：${s}`));
+                    body += `<div class="prev-why"><b>${esc(locationName(cid))}</b>${lines.map(s => `<div>${esc(s)}</div>`).join('')}</div>`;
+                }
+                el.innerHTML = `<div class="pline"><span class="ptitle"><i class="preview-tag">预览</i>建造可行性</span><span class="hint">${esc(reason)}</span><button data-b="cancel-preview" class="mini">退出预览</button></div><div class="hint">${esc(picked || '选一张手牌，或点右侧下一块产业')}</div>${body}`;
+                const x = el.querySelector('[data-b=cancel-preview]');
+                if (x) x.onclick = () => { this.ix.card = null; this.ix.previewType = null; this.ix.previewSlot = null; this.ix.previewReport = null; this.refresh(); };
+                return;
+            }
+            el.className = 'panel wait';
             el.innerHTML = `<div class="ptitle one">${cur && !this.busy && this.me >= 0 && this.net.connected && !(this.msg.pendingBonus && this.msg.pendingBonus.waiting != null) ? ownerBadge(cur, s.currentPlayerId) : ''}${esc(reason)}</div>`;
             return;
         }
@@ -1026,11 +1148,15 @@ class App {
                 okLabel = '确认发展';
                 break;
             }
-            case 'loan':
+            case 'loan': {
                 title = '贷款';
-                body = `<div class="row"><span>获得</span><b>£${LOAN_AMOUNT}</b></div><div class="row"><span>代价</span><b>收入下降 3 级</b></div>` + cardLine();
+                const d = loanCost(s.players[this.me].incomeSpace);
+                body = `<div class="row"><span>获得</span><b>£${d.amount}</b></div>` +
+                    `<div class="row"><span>代价</span><b>${esc(d.label)}</b></div>` +
+                    `<div class="hint">${esc(d.detail)}。轨道上相邻格可能是同一收入，回退格数比收入变化更直观。</div>` + cardLine();
                 ready = ix.card != null; okLabel = '确认贷款';
                 break;
+            }
             case 'scout':
                 title = '侦察';
                 body = `<div class="hint">弃 3 张牌，换两张万能牌。</div><div class="row"><span>已选</span><b>${ix.scout.length} / 3</b></div>`;
@@ -1296,7 +1422,7 @@ class App {
 
 const ACT_TIP = {
     build: '在版图上建造产业（先选牌或先点位置都行）', network: '建运河/铁路连线', sell: '把己方产业卖给相连的商人',
-    develop: '从产业板上移除低级板块（每块花 1 铁）', loan: '借 £30，收入降 3 级', scout: '弃 3 张牌换两张万能牌', pass: '弃一张牌，跳过',
+    develop: '从产业板上移除低级板块（每块花 1 铁）', loan: '借 £30，收入棋子按规则回退（面板里会显示格数和收入变化）', scout: '弃 3 张牌换两张万能牌', pass: '弃一张牌，跳过',
 };
 
 window.addEventListener('DOMContentLoaded', () => { window.app = new App(); });
