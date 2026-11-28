@@ -427,3 +427,15 @@ body.build-preview #panel.preview .prev-why{flex:0 0 auto;max-height:8em;overflo
 @media (max-width:899px){
   body.build-preview #panel.preview{max-height:min(52vh,calc(100dvh - var(--preview-bottom,calc(var(--dockh,230px) + 8px)) - 64px))}
 }
+
+
+/* live table cursors: fixed intent HUD + name tags by the 3D marker */
+.intent-hud{position:absolute;left:10px;top:var(--intent-top,96px);z-index:8;display:flex;flex-direction:column;gap:5px;align-items:flex-start;pointer-events:none;max-width:min(360px,calc(100% - 24px))}
+.intent-hud[hidden]{display:none!important}
+.intent-item{background:rgba(16,12,8,.9);border:1.5px solid var(--pc,var(--brass));border-left-width:6px;border-radius:12px;padding:6px 12px;font-size:16px;font-weight:700;line-height:1.35;color:#fff;box-shadow:0 4px 16px #000a;text-shadow:0 1px 0 #0008}
+.pointer-labels{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+.ptr-name{position:absolute;left:0;top:0;background:rgba(16,12,8,.86);border:1.5px solid var(--pc,var(--brass));border-radius:10px;padding:1px 7px;font-size:12px;font-weight:700;color:#fff;white-space:nowrap;pointer-events:none;will-change:transform}
+@media (max-width:899px){
+  .intent-hud{left:46px;right:6px;max-width:none;align-items:stretch}
+  .intent-item{font-size:15px;padding:7px 12px;text-align:left}
+}

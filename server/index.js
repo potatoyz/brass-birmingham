@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const E = require('./engine');
 const Annot = require('./annot');
+const Pointers = require('./pointers');
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = parseInt(process.env.PORT || '28789', 10);
@@ -460,6 +461,7 @@ function startGame(room) {
     }
     room.game = E.newGame(names, ai);
     room.status = 'playing';
+    Pointers.drop(room.code);
     room.log = [];
     room.pendingBonus = null;
     room.event = null;
@@ -488,6 +490,7 @@ function advance(room, prevPid) {
         const scores = s.endGame();
         addLog(room, null, '最终计分', 'era', { act: 'score', scores: scores.map(x => ({ pid: x.playerId, link: x.linkVP, ind: x.industryVP, total: x.totalVP })) });
         room.status = 'ended';
+        Pointers.drop(room.code);
         room.event = { id: ++room.eventSeq, kind: 'gameover', scores };
     } else if (s.currentPlayerId !== prevPid) {
         addLog(room, null, `轮到 ${s.currentPlayer.name}`, 'system');
@@ -576,7 +579,19 @@ wss.on('connection', (ws) => {
     ws.on('close', () => {
         conns.delete(ws);
         const room = ws.code && rooms.get(ws.code);
-        if (room) { notePresence(room.code); broadcast(room); }
+        if (room) {
+            const seat = seatOf(room, ws.token);
+            let still = false;
+            if (ws.token) {
+                for (const c of conns) if (c.code === room.code && c.token === ws.token) { still = true; break; }
+            }
+            if (seat >= 0 && !still) {
+                Pointers.clearSeat(room.code, seat, m => {
+                    for (const c of conns) if (c.code === room.code) send(c, m);
+                });
+            }
+            notePresence(room.code); broadcast(room);
+        }
     });
 });
 
@@ -630,8 +645,9 @@ function handle(ws, msg) {
         }
         touch(room, false);
         broadcast(room);
-        // current (unexpired) annotations for late joiners / reconnects
-        return send(ws, { t: 'annots', strokes: Annot.snapshot(code, ws.token) });
+        // current (unexpired) annotations / cursors for late joiners / reconnects
+        send(ws, { t: 'annots', strokes: Annot.snapshot(code, ws.token) });
+        return send(ws, { t: 'pointers', list: Pointers.snapshot(code) });
     }
 
     const room = ws.code && rooms.get(ws.code);
@@ -649,6 +665,13 @@ function handle(ws, msg) {
             sendTo: mk => { for (const c of conns) if (c.code === room.code) send(c, mk(c)); },
         }, msg);
     }
+    if (msg.t === 'pointer') {
+        const name = mySeat >= 0 && room.game ? room.game.players[mySeat].name : ((room.members[ws.token] || {}).name || '观众');
+        return Pointers.handle({
+            room, ws, seat: mySeat, name,
+            sendToOthers: m => { for (const c of conns) if (c.code === room.code && c !== ws) send(c, m); },
+        }, msg);
+    }
 
     switch (msg.t) {
         case 'leave': {
@@ -658,6 +681,11 @@ function handle(ws, msg) {
                     const other = room.seats.slice(0, room.numSeats).find(s => s.token);
                     if (other) room.hostToken = other.token;
                 }
+            }
+            if (mySeat >= 0) {
+                Pointers.clearSeat(room.code, mySeat, m => {
+                    for (const c of conns) if (c.code === room.code && c !== ws) send(c, m);
+                });
             }
             setConnRoom(ws, null);
             touch(room, false);
@@ -705,7 +733,12 @@ function handle(ws, msg) {
                 const p = room.game.players[i];
                 if (!msg.on && !room.seats[i].token) return err(ws, '该座位没有真人玩家，只能由 AI 控制');
                 p.isAI = !!msg.on;
-                if (msg.on) p.aiDifficulty = diff;
+                if (msg.on) {
+                    p.aiDifficulty = diff;
+                    Pointers.clearSeat(room.code, i, m => {
+                        for (const c of conns) if (c.code === room.code) send(c, m);
+                    });
+                }
                 addLog(room, i, msg.on ? '由 AI 接管' : '恢复为真人操作');
                 touch(room, true); broadcast(room); return scheduleAI(room);
             }
@@ -739,6 +772,7 @@ function handle(ws, msg) {
             room.history = [];
             clearUndoRequest(room);
             Annot.drop(room.code);
+            Pointers.drop(room.code);
             touch(room, true); return broadcast(room);
         }
         case 'action': {
@@ -845,6 +879,7 @@ function closeRoom(room, reason) {
     }
     rooms.delete(code);
     Annot.drop(code);
+    Pointers.drop(code);
     console.log(`[cleanup] closed room ${code} (${reason}; status=${room.status}, seats=${room.numSeats})`);
 }
 function sweepRooms() {

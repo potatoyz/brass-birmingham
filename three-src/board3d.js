@@ -22,11 +22,11 @@ const TILE = 0.80, TILE_H = 0.11;
 export const PLAYER_SET = ['purple', 'yellow', 'orange', 'teal'];
 export const PLAYER_CSS = ['#a46cf5', '#f5c518', '#ff6a2b', '#19d3c5'];
 export const tilePath = (pid, file) => `assets/tiles/${PLAYER_SET[pid] ? PLAYER_SET[pid] + '/' : ''}${file}`;
-const PLAYER_HEX = PLAYER_CSS.map(c => parseInt(c.slice(1), 16));
+export const PLAYER_HEX = PLAYER_CSS.map(c => parseInt(c.slice(1), 16));
 const VER = '?v=3d1';
 
 export const ownerInitial = name => { const ch = [...String(name || '?').trim()][0] || '?'; return ch.toUpperCase(); };
-const toWorld = (u, v, y = 0) => new Vector3((u - 0.5) * S, y, (v - 0.5) * S);
+export const toWorld = (u, v, y = 0) => new Vector3((u - 0.5) * S, y, (v - 0.5) * S);
 
 export class Board3D {
     constructor(container, opts = {}) {

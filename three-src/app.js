@@ -5,6 +5,7 @@ import { Net } from './net.js';
 import { Fx, diffStates } from './fx.js';
 import { ICON } from './icons.js';
 import { Annotator } from './annot.js';
+import { Pointers } from './pointers.js';
 import { initDragPanels } from './dragPanels.js';
 import { loanIncomePreview } from './incomeTrack.js';
 
@@ -89,6 +90,7 @@ class App {
         this.annot = new Annotator(this.net);
         this.annot.onChange = () => this.annotUi();
         this.annot.onPing = m => { if (!m.mine) this.fx.sfx.play('link', { rate: 1.7, volume: 0.45 }); };
+        this.pointers = new Pointers(this.net);
         document.querySelectorAll('[data-ic]').forEach(el => { el.outerHTML = ic(el.dataset.ic); });
         this.bindStatic();
         this.dragPanels = initDragPanels({
@@ -196,6 +198,7 @@ class App {
             if (m.code === 'noroom') {
                 this.net.code = null; this.net.lastRoom = null;
                 history.replaceState(null, '', location.pathname);
+                if (this.pointers) this.pointers.setLive(false);
                 this.show('home'); this.homeMsg(m.message);
             } else { toast(m.message, 'error'); this.homeMsg(m.message); }
             this.busy = false; this.refresh && this.state && this.refresh();
@@ -210,13 +213,15 @@ class App {
         }
         if (m.t === 'left') {
             this.net.code = null; this.net.lastRoom = null; this.msg = null;
+            if (this.pointers) this.pointers.setLive(false);
             history.replaceState(null, '', location.pathname); this.show('home'); return;
         }
         if (m.t === 'annot' || m.t === 'annots') { this.annot.onMessage(m); return; }
+        if (m.t === 'pointer' || m.t === 'pointers') { this.pointers.onMessage(m); return; }
         if (m.t !== 'room') return;
         this.net.code = m.room.code; this.net.lastRoom = m.room.code;
         if (!new URLSearchParams(location.search).get('room')) history.replaceState(null, '', `?room=${m.room.code}`);
-        if (m.room.status === 'lobby' || !m.game) { this.queue = []; this.shown = null; this.msg = m; this.me = m.you.seat; this.isHost = m.you.isHost; this.renderLobby(m); this.show('lobby'); return; }
+        if (m.room.status === 'lobby' || !m.game) { this.queue = []; this.shown = null; this.msg = m; this.me = m.you.seat; this.isHost = m.you.isHost; if (this.pointers) this.pointers.setLive(false); this.renderLobby(m); this.show('lobby'); return; }
         // game updates are queued so each action's animation plays in server order
         this.queue.push(m);
         this.pump();
@@ -225,7 +230,7 @@ class App {
     applyRoom(m) {
         this.msg = m; this.me = m.you.seat; this.isHost = m.you.isHost;
         this.net.code = m.room.code; this.net.lastRoom = m.room.code;
-        if (m.room.status === 'lobby' || !m.game) { this.renderLobby(m); this.show('lobby'); } else this.renderGame(m);
+        if (m.room.status === 'lobby' || !m.game) { if (this.pointers) this.pointers.setLive(false); this.renderLobby(m); this.show('lobby'); } else this.renderGame(m);
     }
     async pump() {
         if (this.playing) return;
@@ -317,6 +322,7 @@ class App {
             });
             window.__bb3d = this;
             this.annot.attach(this.board);
+            this.pointers.attach(this.board);
             this.board.onResetView = () => this.placeInfo();
             this.layoutInsets();
             window.addEventListener('resize', () => { this.layoutInsets(); clearTimeout(this.rsT); this.rsT = setTimeout(() => this.board.resetView(), 150); });
@@ -328,6 +334,9 @@ class App {
         this.logic = new GameLogic(this.state);
         if (versionChanged) { this.busy = false; this.ix = this.freshIx(); }
         this.annot.me = this.me;
+        this.pointers.me = this.me;
+        this.pointers.emit = this.me >= 0 && !(this.state.players[this.me] && this.state.players[this.me].isAI);
+        this.pointers.setLive(m.room.status === 'playing' && !this.state.gameOver);
         this.board.update(this.state, this.me);
         this.refresh();
         this.handleBonus(m);
@@ -352,8 +361,13 @@ class App {
     layoutInsets() {
         if (!this.board) return;
         const hb = $('#hud').getBoundingClientRect();
-        document.body.style.setProperty('--annot-top', Math.round(hb.bottom + 10) + 'px');
         const wide = window.innerWidth >= 900;
+        const intentTop = wide ? hb.bottom + 8 : Math.max(hb.bottom, $('#toolbar').getBoundingClientRect().bottom) + 8;
+        document.body.style.setProperty('--intent-top', Math.round(intentTop) + 'px');
+        let annotTop = hb.bottom + 10;
+        const intentEl = $('#intent-hud');
+        if (intentEl && !intentEl.hidden && intentEl.offsetHeight) annotTop = Math.max(annotTop, intentEl.getBoundingClientRect().bottom + 8);
+        document.body.style.setProperty('--annot-top', Math.round(annotTop) + 'px');
         const ub = $('#undo-banner');
         let top = wide ? $('#opps').getBoundingClientRect().bottom : Math.max($('#hud').getBoundingClientRect().bottom, $('#toolbar').getBoundingClientRect().bottom);
         if (ub && !ub.hidden) {
@@ -406,6 +420,32 @@ class App {
         if (this.modalKind === 'board' && !$('#modal').hidden) this.openBoardModal(this.boardPid);
         this.updateHighlights();
         if (this.board) this.layoutInsets();
+        if (this.pointers) this.pointers.syncIntent(this.intentState());
+    }
+
+    // Public "what I am choosing" label. Never includes a card, industry
+    // type, cost, or anything else hidden. Off-turn previews stay local.
+    intentState() {
+        const m = this.msg, s = this.state;
+        if (!this.pointers || !m || !s || m.room.status !== 'playing' || s.gameOver || this.me < 0) return { act: null, text: null };
+        if (s.players[this.me] && s.players[this.me].isAI) return { act: null, text: null };
+        const name = s.players[this.me].name || '玩家';
+        const pb = m.pendingBonus;
+        if (pb && pb.types && pb.waiting == null) return { act: 'pendingBonus', text: `${name}正在选择商人奖励` };
+        if (!this.myTurn()) return { act: null, text: null };
+        const mode = this.ix && this.ix.mode;
+        if (!mode || mode === 'idle') return { act: null, text: null };
+        const text = {
+            build: this.ix.slot ? `${name}正在确认建造` : `${name}正在选建造地点`,
+            network: `${name}正在选${s.era === 'rail' ? '铁路' : '运河'}`,
+            sell: `${name}正在选要销售的产业`,
+            develop: `${name}正在发展`,
+            loan: `${name}正在贷款`,
+            scout: `${name}正在侦察`,
+            pass: `${name}正在确认跳过`,
+        }[mode];
+        if (!text) return { act: null, text: null };
+        return { act: mode, text };
     }
 
     renderTop() {
